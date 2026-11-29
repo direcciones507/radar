@@ -44,6 +44,15 @@ jobs:
               candidates.append({'source':'Overture Maps','sourceId':ident,'name':name.strip(),'category':category,'country':'PA','longitude':co[0],'latitude':co[1],'sourceOperatingStatus':status,'confidence':confidence,'activityStatus':'unverified','publishable':False})
           candidates.sort(key=lambda c:c['sourceId'])
           summary={'mode':'dry_run','found':len(d['features']),'discarded':rejected,'eligibleCandidates':len(candidates),'firstBatchCount':min(100,len(candidates)),'published':0}
+          batch={'mode':'dry_run','zone':'Santiago de Veraguas - sector piloto','source':'Overture Maps','published':0,'candidates':candidates[:100],'summary':summary}
+          (Path(os.environ['RUNNER_TEMP'])/'santiago-candidates.json').write_text(json.dumps(batch,ensure_ascii=False))
           print(json.dumps(summary))
           print('No production connections or writes. Candidates still require independent activity verification.')
           PY
+      - name: Preserve unverified public business candidates for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: santiago-overture-candidates
+          path: ${{ runner.temp }}/santiago-candidates.json
+          retention-days: 7
+          if-no-files-found: error
