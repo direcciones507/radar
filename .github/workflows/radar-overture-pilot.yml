@@ -1,0 +1,49 @@
+name: Radar Overture Santiago dry run
+on:
+  push:
+    branches:
+      - pilot/overture-santiago-20261129
+    paths:
+      - .github/workflows/radar-overture-pilot.yml
+permissions:
+  contents: read
+concurrency:
+  group: radar-overture-pilot
+  cancel-in-progress: true
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download bounded Overture Places data
+        run: |
+          python -m pip install --disable-pip-version-check overturemaps
+          overturemaps download --bbox=-81.02,8.07,-80.92,8.14 --type=place -f geojson -o "${RUNNER_TEMP}/santiago.geojson"
+      - name: Validate and count candidates without publication
+        run: |
+          python - <<'PY'
+          import json, os, math
+          from pathlib import Path
+          d=json.loads((Path(os.environ['RUNNER_TEMP'])/'santiago.geojson').read_text())
+          assert d['type']=='FeatureCollection'
+          cats={'restaurant','cafe','coffee_shop','fast_food','bar','pub','nightclub','beer_garden','pizzeria','pizza_restaurant','food_and_drink','restaurant_and_cafe','cafeteria','brewery','bakery','ice_cream_shop'}
+          seen=set(); candidates=[]; rejected=0
+          for f in d['features']:
+              p=f.get('properties') or {}; g=f.get('geometry') or {}; co=g.get('coordinates') or []
+              names=p.get('names') or {}; tax=p.get('taxonomy') or {}; ident=p.get('id') or f.get('id')
+              name=names.get('primary') if isinstance(names,dict) else None
+              options=[p.get('basic_category'),tax.get('primary'),*(tax.get('hierarchy') or [])] if isinstance(tax,dict) else [p.get('basic_category')]
+              category=next((x for x in options if isinstance(x,str) and x in cats),None)
+              confidence=p.get('confidence'); status=p.get('operating_status')
+              if not isinstance(ident,str) or not ident or ident in seen or not isinstance(name,str) or not 0<len(name.strip())<=160 or not category or g.get('type')!='Point' or len(co)<2 or not all(type(x) in (int,float) and math.isfinite(x) for x in co[:2]) or not(-81.02<=co[0]<=-80.92 and 8.07<=co[1]<=8.14) or status in {'closed','permanently_closed','temporarily_closed'} or type(confidence) not in (int,float) or not .7<=confidence<=1:
+                  rejected+=1; continue
+              seen.add(ident)
+              candidates.append({'source':'Overture Maps','sourceId':ident,'name':name.strip(),'category':category,'country':'PA','longitude':co[0],'latitude':co[1],'sourceOperatingStatus':status,'confidence':confidence,'activityStatus':'unverified','publishable':False})
+          candidates.sort(key=lambda c:c['sourceId'])
+          summary={'mode':'dry_run','found':len(d['features']),'discarded':rejected,'eligibleCandidates':len(candidates),'firstBatchCount':min(100,len(candidates)),'published':0}
+          print(json.dumps(summary))
+          print('No production connections or writes. Candidates still require independent activity verification.')
+          PY
